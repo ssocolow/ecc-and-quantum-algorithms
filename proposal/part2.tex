@@ -1,0 +1,144 @@
+%%% DO NOT CHANGE ANYTHING FROM HERE %%%
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc}
+\makeatletter
+
+\usepackage{comment} % enables the use of multi-line comments (\ifx \fi) 
+\usepackage{lipsum} %This package just generates Lorem Ipsum filler text. 
+\usepackage{graphicx}
+\usepackage{seqsplit}
+\usepackage[backend=biber, style=numeric, block=ragged]{biblatex}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amsthm}
+\usepackage{physics}
+\usepackage{braket}
+
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}[definition]{Proposition}
+\newtheorem{theorem}[definition]{Theorem}
+
+\renewcommand{\set}[1]{\left\{#1\right\}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\given}{\,|\,}
+\newcommand{\parenth}[1]{\left(#1\right)}
+\addbibresource{ecc.bib} %Import the bibliography file
+
+\title{Elliptic Curve Cryptography Proposal}
+\author{Simon Socolow, Forrest Hu}
+\date{\today}
+
+\begin{document}
+%%% TO HERE; MAKE CHANGES BELOW. %%%
+\maketitle
+
+\section{Introduction}
+This proposal explores the countermeasure that elliptic curve cryptography (ECC) is to attacks on authenticity and confidentiality in computer networks. ECC is a type of public key cryptography that utilizes elliptic curves (of the form $y^2=x^3+ax+b$) to produce public and private encryption key pairs. These key pairs can then be used to derive a shared secret between users for secure communication (Elliptic Curve Diffie-Hellman - ECDH) or to produce a signature of a message to prove its authenticity (Elliptic Curve Digital Signature Algorithm - ECDSA).
+
+The resources that are affected by the vulnerabilities present in unencrypted network traffic include all resources that are available to networked connections (possibly including control of the computer itself, data present, and control and information on attached devices). These resources are at risk because an attacker is able to eavesdrop on an insecured connection and change messages however they would like, affecting the perceptions of both ends of the connection about the other side's state and requests.
+
+Authenticity and confidentiality are the two main ways in which resources are affected by the lack of a secure connection. Without the security that countermeasures like ECC provide, computers cannot know if users connecting over the network are who they say they are. In addition, computers sending information over an insecure connection cannot rely on that information remaining confidential to the intended recipient because adversaries on the network may read transmitted packets.
+
+Potential attackers are opportunistic scouts of network traffic and focused on high-value targets. Their motivations range from espionage to cryptocurrency theft to unauthorized system use. With state-of-the-art cryptography methods like ECC in place, for attackers to successfully exploit communication channels they need special abilities like social engineering, an effective quantum computer, or knowledge of a zero-day vulnerability or the power to create one. Direct attacks on established ECC implementations are extremely difficult due to the critical nature of this technology and the incentives around keeping it secure. The consequences of a direct attack on ECC implementations would be extremely severe. Previously thought to be secure messages could become insecure and attackers could masquerade as any user they know the public key of.
+
+Elliptic curve cryptography began in 1985 when Neal Koblitz and Victor S. Miller independently suggested the use of elliptic curves in cryptography. The first asymmetric encryption schemes were publicly discovered in 1976 (Diffie-Hellman) and 1977 (RSA). However, RSA was originally discovered by Clifford Cocks in 1973 but was kept secret by the UK Government Communications Headquarters (his employer). Elliptic curves act as the second generation method of public key encryption because they provide equivalent security to RSA with smaller key sizes. ECC methods have been deployed as key cryptographic primitives in applications relying on standard state-of-the-art public key encryption. Some examples are discussed in section \ref{sec:applications}.
+
+\section{ECC protocol explanation}
+There are three closely related but subtly different aspects of cryptography: encryption, key exchange, and signature. Encryption uses a key $k$ and a cipher function $S$ to encrypt some plaintext $P_0$ into ciphertext $C_0$:
+\[C_0=S_k(P_0).\]
+In general, $S$ should be hard to invert unless one knows the secret key $k$. Sometimes, as in the case of hash functions used to store passwords, $S$ might not be easy to invert even if one knows $k$. But now a second problem arises: if Alice and Bob have decided to use some keyed cipher function $S$ to encrypt their messages, how do they agree on the secret key $k$? Their communication channel is not secure as long as they have not agreed on $k$, but to agree on $k$ without a potential eavesdropper intercepting the message they have to first establish a secure communication channel! This creates a bit of a chicken-and-egg problem. There are two ways out of this problem: public key encryption and public key exchange. In public key encryption (like RSA), all parties in the protocol generate a private key and use the private key to compute a public key. A good protocol ensures that it is hard to compute the private key if one just knows the public key. If Alice wants to send a message to bob, she first encrypts the message with Bob's \textit{public} key, and only Bob can decode it using his \textit{private} key. On the other hand, in public key exchange (like Diffie-Hellman and elliptic curve cryptography), the parties use certain methods to agree on a shared secret key they can subsequently use to encrypt their messages. Finally, there is the signature verification problem. This problem is similar to the key exchange problem in that we need some public key that is derived from a private key; the private key is used by one party to sign a message, and the goal is to design the signing process in such a way that as long as a second party possesses the public key, they can verify whether the signature was performed with the correct private key.
+
+Our project focuses on elliptic curve cryptography (ECC) and elliptic curve digital signiature algorithm (ECDSA). The former is a method for two parties to share a common private key, and the latter is a method for one party to sign a message with a private key so that a second party could easily verify the signature while using only the public key correspoding to the private key. Before discussing ECC in and of itself, we describe a much broader class of public key exchange methods: public key exchange with a group \cite{loepp_2006_protecting}. This protocol consists of the following steps:
+\begin{itemize}
+    \item Select a finite group $G$ and an element $g\in G$ such that the set $\set{g^n \given n\in \Z}$ is large. $G$ and $g$ are both public knowledge
+    \item Alice selects some secret large number $a$ and computes $g^a$. She broadcasts $g^a$.
+    \item Bob selects some secret large number $b$ and computes $g^b$. He broadcasts $g^b$.
+    \item Alice computes $(g^b)^a = g^{ab}$, and Bob computes $(g^a)^b = g^{ab}$.
+\end{itemize}
+Note that Alice and Bob now share the element $g^{ab}$, and they can use that element as a secret key. However, any other (potentially malicious) party would also know $G$, $g$, $g^a$ and $g^b$, since Alice and Bob broadcasted those values publicly. Thus, for this public key exchange to be secure against eavesdroppers, we need the problem of solving the equation
+\[g^r =h\]
+to be hard; otherwise, the eavesdropper could directly solve for $a$ and $b$ and compute $g^{ab}$ themselves. The problem of determining $r$ given $g$ and $h$ in the above equation is called the \textbf{Discrete Logarithm Problem} for the group $G$. In the case of elliptic curves, it is called the Elliptic Curve Discrete Logarithm Problem (ECDLP).
+
+The famous Diffie-Hellman key exchange protocol is an example of this method in action, where $G$ is defined as the multiplicative group of units $\Z_p^\times $ for some large prime $p$ and $g$ is a group element of large order, possibly a generator of $\Z_p^\times $.
+
+The ECC is another example of the group method. Let us first consider the case of the elliptic curve in the $xy$-plane $\R\times \R$, defined as any curve of the form 
+\[y^2 =x^3+ax+b.\]
+We claim that the set
+\[\set{(x,y)\given y^2 =x^3+ax+b\text{ and }x,y\in \Q}\]
+could be made into a group. Roughly speaking, to define the group operation $P_1+P_2$ on two points $P_1=(x_1,y_1)$ and $P_2=(x_2,y_2)$, we draw the straight line through $P_1$ and $P_2$; this straight line will intersect the elliptic curve at one other point with coordinates
+\begin{equation}
+    P_3 =(x_3,y_3) =\parenth{\parenth{\frac{y_2-y_1}{x_2-x_1}}^2-x_1-x_2,-y_1+\parenth{\frac{y_2-y_1}{x_2-x_1}}(x_1-x_3)}.
+\end{equation}
+Thus, the new point is both on the elliptic curve and has rational coordinates, so it is a legitimate member of this group. There are some caveats with the above definition; for example, one must handle the case $P_1=P_2$, and since there is no point on the curve that could act as an identity element, one must add an artificial identity element $\mathcal{O}$ called ``the point at infinity". The name derives from projective geometry, a branch of mathematics intimately related to elliptic curves, but we will not explore this connection any further.
+
+In reality, ECC uses elliptic curves over $\Z_p\times \Z_p$ for some large prime $p$ instead of elliptic curves over $\R$ as discussed above.
+\begin{definition}[Modular elliptic curves]
+    Let $p$ be a prime, and let $a,b\in \Z_p$. Then we define the group
+    \[EC_{\parenth{p,a,b}}:=\set{(x,y)\in \Z_p\times\Z_p\given y^2 = x^3+ax+b}\cup \mathcal{O},\]
+    where $\mathcal{O}$ is an artificially added ``point at infinity" to serve as the group identity element, and the group operation is defined in analogy to the real number case.
+\end{definition}
+Note that it is essential that we work in $\Z_p$ for prime $p$; otherwise the inversion operation $1/(x_2-x_1)$ involved in the definition for $G$ may be ill-defined.
+
+The real number case is more intuitive because one can get a geometric intuition for the group operation by thinking about connecting two points with a straight line and finding the intersection with the curve. However, it turns out that working with elliptic curves over $\Z_p$ offers a number of advantages over normal real number curves:
+\begin{itemize}
+    \item Recall that a key requirement of our group is that it must be finite (or, at least, the order of the chosen generator $g$ should be finite). However, for real elliptic curves, almost every element on the curve has infinite order.
+    \item When computing over the real numbers, even if we deal only with rational points, the numerator and denominator involved in computing the group operation $g^r$ can get large really quickly, and it becomes computationally difficult to store such numbers. Thus, Alice and Bob may find it next to impossible to compute $g^a$ and $g^b$ for large $a$ and $b$.
+    \item Since humans can have some geometric intuition for the group operation in the real number case, it is no surprise that there exist tricks that help a potential attacker design ways to invert $g^r$. Roughly speaking, one can picture $g^r$ as consisting of a sequence of points that smoothly ``slide" up the curve. Methods analogous to binary search could be used to more efficiently solve for $r$, making the key exchange scheme vulnerable. In contrast, if we were actually to plot the modular elliptic curve in a grid representing $\Z_p\times \Z_p$, the points and their addition would look erratic and unpredictable, meaning that it would be cryptographically hard to attack.
+\end{itemize}
+
+To summarize, ECC is nothing but public key exchange with a group using the a modular elliptic curve over $\Z_p$ for some large $p$ and element $g\in \Z_p\times \Z_p$ of large order. The beginning of Section \ref{sec:applications} below lays out the details of which specific parameter values are used for Bitcoin. For Bitcoin, one does not use ECC directly, since the central problem of cryptocurrencies is to sign public-key-verifiable transactions using private keys, and not to share secret keys between two parties in a communication process. The key algorithm for Bitcoin transaction authorization is the Elliptic Curve Digital Signature Algorithm (ECDSA). To complete the signature process, one uses the same setup as ECC, but chooses a large integer $d$ to be the private key and let the public key be $g^d$. The security of the private key relies on the classical hardness of the ECDLP problem (the hardness of determining $d$ given $g$ and $g^d$).
+
+A detailed explanation of the ECDSA will be given in the final paper.
+
+
+\section{Applications}
+\label{sec:applications}
+
+\subsection{Bitcoin transactions}
+Bitcoin defines an electronic coin as a chain of digital signatures \cite{bitcoin}. Coins are transferred when the previous owner signs a hash of the previous transaction and the public key of the next owner. Bitcoin uses the secp256k1 curve (``sec": Standards for Efficient Cryptography, ``p 256": prime field of length 256 bits, ``k1": first Koblitz curve of this type) \cite{secp256}. This curve uses the points that satisfy $y^2=x^3+7$ which are in the finite field of integers modulo $p=2^{256}-2^{32}-977$. The standard generator point G has X coordinate \seqsplit{0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798} and Y coordinate \seqsplit{0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8}. Let's examine a pay-to-public-key-hash (p2pkh) transaction:
+\begin{verbatim}
+OP_DUP
+OP_HASH160
+4b3518229b0d3554fe7cd3796ade632aff3069d8
+OP_EQUALVERIFY
+OP_CHECKSIG
+\end{verbatim}
+Bitcoin uses a stack-based scripting language that can accommodate complicated transactions like requiring signatures from multiple keys, but most transactions follow a standard (like the one above). In this example, for a transaction A to spend the coins locked with this script, A must provide a public key that hashes to \verb|4b3518229b0d3554fe7cd3796ade632aff3069d8| and the signature on A's transaction data must be generated using the public key's corresponding private key \cite{karpathybtc}. Bitcoin nodes will check both conditions and only include the transaction in an upcoming block if both are true.
+
+\subsection{Ethereum consensus}
+The Ethereum blockchain transitioned to a Proof-of-Stake consensus mechanism from Proof-of-Work. Their current consensus mechanism uses BLS signatures that enable signature aggregation for efficient transmission and verification. This allows the Ethereum network to scale to hundreds of thousands of consensus participants. What are BLS signatures? This signature scheme uses two subgroups of the BLS12-381 elliptic curve, which is explained in detail here: \cite{bls}. The first subgroup are the public keys and the second subgroup are the signatures and message roots. A pairing operation can be defined on the two subgroups that has a bilinearity property. This property means that if we want to transmit one signature that represents the signatures of parties A, B, and C all signing the same message, we can add together the individual signatures via group addition and transmit the result. When verifying signatures, we can add together the three public keys A, B, and C via group addition and check if this aggregate public key verifies the aggregate signature for the given message! See \cite{ethbook} for more details on this amazing protocol.
+
+\subsection{OpenSSH sessions}
+The popular remote login tool OpenSSH uses a hybrid encryption scheme that leverages both asymmetric and symmetric encryption to provide authenticity and confidentiality properties to its sessions. Using the following command, a key pair for the edwards25519 curve can be generated:
+\begin{verbatim}
+    ssh-keygen -t ed25519
+\end{verbatim}
+More details on this curve can be found here: \cite{edwards}. Users copy their public key (\verb|.ssh/id_ed25519.pub|) to a remote server's \verb|~/.ssh/authorized_keys|. Then, when a connection is attempted, the server can request a signature from the user (using ECDSA) and confirm that the user must be in possession of the private key corresponding to the public key on the server. The rest of the session can be protected with symmetric encryption, using ECDH to establish a shared secret.
+\section{Quantum threats and responses}
+The security of both ECC and ECDSA depend on the hardness of the ECDLP. However, quantum computers could potentially be used to solve the ECDLP efficiently. While classical computers process bits which could take on values of 0 and 1 (corresponding to low and high voltage), quantum computers work with \textit{qubits}. Abstractly, a qubit could be thought of as a vector 
+\[\begin{pmatrix}
+    a \\ b
+\end{pmatrix} \in \C^2\]
+satisfying the condition
+\[|a|^2+|b|^2=1.\]
+Qubits $\ket{v},\ket{w} \in \C^2$ with $\ket{v}= e^{i\phi}\ket{w}$ for some $\phi \in [0,2\pi)$ are identified, so that if one were to be totally a rigorous, one should say that a qubit is an equivalence class of unit norm vectors in $\C^2$. The definition of a qubit is already starting to illustrate the potential advantages of quantum computation: instead of using a single binary 0 or 1 to encode information, a qubit gives us the freedom to choose any point on the surface of a sphere, which can convey much more information.
+
+A second advantage of using qubits is that they can be \textit{entangled} with one another. The collective quantum state of $n$ particles lives in the vector space $\C^{\otimes n}$. To fully characterize such a state, one would have to write down a list of $2^n$ complex numbers; if the bits were classical, a length $n$ bit string would be enough. If one uses this huge list of numbers wisely, one could come up with polynomial time algorithms that may take exponential time classically \cite{nielsen_2010_quantum}. The discrete logarithm problem is one such example \cite{shor_1997_polynomialtime}.
+
+It is hard to get an intuition for quantum algorithms since humans are classical beings. But it turns out that the discrete log belongs to a general class of problems that could be solved efficiently on quantum computers called the Hidden Subgroup Problem (HSP); there is some good physical and mathematical intuition of how the quantum HSP solving algorithm works, although this intuition is not highlighted in some commonly used textbooks on quantum computation. We plan to discuss this in more detail in the final paper and/or the presentation.
+
+There are many barriers to constructing a quantum computer that could truly threaten modern cryptography methods, and it is unclear whether such a computer could ever become more than a mere mathematical curiosity. But even if such difficulties were overcome, and we have built a powerful quantum computer that could crack the ECDLP, there are ways to secure classical cryptography methods against quantum computing using post-quantum cryptography \cite{babbush2026securingellipticcurvecryptocurrencies}. We will briefly disucss this in the paper/presentation without going into much detail.
+\section{Stealing Satoshi's bitcoins}
+We propose to demonstrate how a cryptographically relevant quantum computer (CRQC) could steal Satoshi's bitcoins \cite{babbush2026securingellipticcurvecryptocurrencies, neha}.
+
+We demonstrate this in two parts. First, we demonstrate how we could use quantum computers to crack the ECDLP, thereby calculating a user's private key from the public key. Since (obviously) it is classically hard to simulate a quantum computer, and (even more obviously) we don't have an operational quantum computer with the 10,000 fully controllable and error-corrected qubits necessary to carry out the attack, we only do a proof-of-principle demonstration. We choose an modular elliptic curve over a small prime $p$ and pick a generating element of small order, and use \texttt{qiskit} to simulate in python how a quantum computer can crack the ECDLP for that simple case. As a second step, we demonstrate how, given that our quantum computer had already handed us the private key, we could use that private key to forge a transaction and steal the Bitcoins.
+
+
+
+\printbibliography %Prints bibliography
+\end{document}
+

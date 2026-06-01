@@ -1,0 +1,443 @@
+%%% DO NOT CHANGE ANYTHING FROM HERE %%%
+\documentclass[11pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc}
+\makeatletter
+
+\usepackage{comment} % enables the use of multi-line comments (\ifx \fi) 
+\usepackage{lipsum} %This package just generates Lorem Ipsum filler text. 
+\usepackage{graphicx}
+\usepackage{seqsplit}
+\usepackage[backend=biber, style=numeric, block=ragged]{biblatex}
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amsthm}
+\usepackage{physics}
+\usepackage{braket}
+\usepackage{hyperref}
+
+\newtheorem{definition}{Definition}
+\newtheorem{proposition}[definition]{Proposition}
+\newtheorem{theorem}[definition]{Theorem}
+
+\renewcommand{\set}[1]{\left\{#1\right\}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\renewcommand{\k}{\mathbf{k}}
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\given}{\,|\,}
+\newcommand{\parenth}[1]{\left(#1\right)}
+\addbibresource{ecc.bib} %Import the bibliography file
+
+\title{Elliptic Curve Cryptography and Quantum Algorithms}
+\author{Simon Socolow, Forrest Hu}
+\date{\today}
+
+\begin{document}
+%%% TO HERE; MAKE CHANGES BELOW. %%%
+\maketitle
+\begin{abstract}
+    We explore elliptic curve cryptography (ECC) with a focus on its implementations, applications, and vulnerability to quantum algorithms. We introduce the elliptic curve Diffie-Hellman (ECDH) symmetric encryption scheme and elliptic curve digital signature algorithm (ECDSA) asymmetric encryption scheme in relation to the discrete log problem (DLP). Applications of ECDSA including Bitcoin transactions, Ethereum consensus, and OpenSSH sessions are discussed. Quantum computing and its applications to the hidden subgroup problem (HSP) are introduced and shown to be analogous to the use of X-rays in probing crystal structure. The DLP is then reformulated as an instance of the HSP, enabling quantum algorithms to exploit ECC. For demonstration, a simplified quantum circuit was implemented to solve the DLP on a modular elliptic curve over $\Z_{19}$. This circuit was run on a real quantum computer and its outputs verified. Functions to create a raw Bitcoin transaction spending the genesis block's mining rewards given a private key were also implemented. A video presentation is available \href{https://drive.google.com/file/d/17l_dxhatDynMlmfLjXkLj660K0udu006/view?usp=sharing}{here}.
+\end{abstract}
+
+\section{Introduction}
+We explore two sets of vulnerabilities and countermeasures:
+
+\begin{table}[h!]
+    \centering
+    \begin{tabular}{c|c}
+        Vulnerability & Countermeasure \\\hline\hline
+       Unencrypted transactions/communications  & Elliptic curve cryptography\\
+       Quantum attacks on ECC  & Post-quantum cryptography\\
+    \end{tabular}
+\end{table}
+First, we explore the countermeasure that elliptic curve cryptography (ECC) is to attacks on authenticity and confidentiality in computer networks. ECC is a type of public key cryptography that utilizes elliptic curves (of the form $y^2=x^3+ax+b$) to produce public and private encryption key pairs. These key pairs can then be used to derive a shared secret between users for secure communication (Elliptic Curve Diffie-Hellman - ECDH) or to produce a signature of a message to prove its authenticity (Elliptic Curve Digital Signature Algorithm - ECDSA).
+
+The resources that are affected by the vulnerabilities present in unencrypted network traffic include all resources that are available to networked connections (possibly including control of the computer itself, data present, and control and information on attached devices). These resources are at risk because an attacker is able to eavesdrop on an unsecure connection and change messages however they would like, affecting the perceptions of both ends of the connection about the other side's state and requests.
+
+Authenticity and confidentiality are the two main ways in which resources are affected by the lack of a secure connection. Without the security that countermeasures like ECC provide, computers cannot know if users connecting over the network are who they say they are. In addition, computers sending information over an insecure connection cannot rely on that information remaining confidential to the intended recipient because adversaries on the network may read transmitted packets.
+
+Potential attackers are opportunistic scouts of network traffic and focused on high-value targets. Their motivations range from espionage to cryptocurrency theft to unauthorized system use. With state-of-the-art cryptography methods like ECC in place, for attackers to successfully exploit communication channels they need special abilities like social engineering, an effective quantum computer, or knowledge of a zero-day vulnerability or the power to create one. Direct attacks on established ECC implementations are extremely difficult due to the critical nature of this technology and the incentives around keeping it secure. The consequences of a direct attack on ECC implementations would be extremely severe. Previously thought to be secure messages could become insecure and attackers could masquerade as any user they know the public key of.
+
+Elliptic curve cryptography began in 1985 when Neal Koblitz and Victor S. Miller independently suggested the use of elliptic curves in cryptography. The first asymmetric encryption schemes were publicly discovered in 1976 (Diffie-Hellman) and 1977 (RSA). However, RSA was originally discovered by Clifford Cocks in 1973 but was kept secret by the UK Government Communications Headquarters (his employer). Elliptic curves act as the second generation method of public key encryption because they provide equivalent security to RSA with smaller key sizes. ECC methods have been deployed as key cryptographic primitives in applications relying on standard state-of-the-art public key encryption. Examples are discussed in Section \ref{sec:applications}.
+
+After discussing ECC and its applications, we describe in Section 4 how quantum computers could be used to crack ECC more efficiently than classical computers. We do a proof-of-principle demonstration on a small curve. Section 5 outlines how we could steal Satoshi's bitcoins given a quantum computer powerful enough to find Satoshi's private key from the public key.
+
+\section{ECC protocol explanation}
+There are three closely related but subtly different aspects of cryptography: encryption, key exchange, and signature. Encryption uses a key $k$ and a cipher function $S$ to encrypt some plaintext $P_0$ into ciphertext $C_0$:
+\[C_0=S_k(P_0).\]
+In general, $S$ should be hard to invert unless one knows the secret key $k$. Sometimes, as in the case of hash functions used to store passwords, $S$ might not be easy to invert even if one knows $k$. But now a second problem arises: if Alice and Bob have decided to use some keyed cipher function $S$ to encrypt their messages, how do they agree on the secret key $k$? Their communication channel is not secure as long as they have not agreed on $k$, but to agree on $k$ without a potential eavesdropper intercepting the message they have to first establish a secure communication channel! This creates a bit of a chicken-and-egg problem. There are two ways out of this problem: public key encryption and public key exchange. In public key encryption (like RSA), all parties in the protocol generate a private key and use the private key to compute a public key. A good protocol ensures that it is hard to compute the private key if one just knows the public key. If Alice wants to send a message to Bob, she first encrypts the message with Bob's \textit{public} key, and only Bob can decode it using his \textit{private} key. On the other hand, in public key exchange (like Diffie-Hellman and elliptic curve cryptography), the parties use certain methods to agree on a shared secret key they can subsequently use to encrypt their messages. Finally, there is the signature verification problem. This problem is similar to the key exchange problem in that we need some public key that is derived from a private key; the private key is used by one party to sign a message, and the goal is to design the signing process in such a way that as long as a second party possesses the public key, they can verify whether the signature was performed with the correct private key.
+
+Our project focuses on elliptic curve cryptography (ECC) and the elliptic curve digital signature algorithm (ECDSA). The former is a method for two parties to share a common private key, and the latter is a method for one party to sign a message with a private key so that a second party could easily verify the signature while using only the public key correspoding to the private key. Before discussing ECC in and of itself, we describe a much broader class of public key exchange methods: public key exchange with a group \cite{loepp_2006_protecting}. This protocol consists of the following steps:
+\begin{itemize}
+    \item Select a finite group $G$ and an element $g\in G$ such that the set $\set{g^n \given n\in \Z}$ is large. $G$ and $g$ are both public knowledge
+    \item Alice selects some secret large number $a$ and computes $g^a$. She broadcasts $g^a$.
+    \item Bob selects some secret large number $b$ and computes $g^b$. He broadcasts $g^b$.
+    \item Alice computes $(g^b)^a = g^{ab}$, and Bob computes $(g^a)^b = g^{ab}$.
+\end{itemize}
+Note that Alice and Bob now share the element $g^{ab}$, and they can use that element as a secret key. However, any other (potentially malicious) party would also know $G$, $g$, $g^a$ and $g^b$, since Alice and Bob broadcasted those values publicly. Thus, for this public key exchange to be secure against eavesdroppers, we need the problem of solving the equation
+\[g^r =h\]
+to be hard; otherwise, the eavesdropper could directly solve for $a$ and $b$ and compute $g^{ab}$ themselves. The problem of determining $r$ given $g$ and $h$ in the above equation is called the \textbf{Discrete Logarithm Problem} for the group $G$. In the case of elliptic curves, it is called the Elliptic Curve Discrete Logarithm Problem (ECDLP).
+
+The famous Diffie-Hellman key exchange protocol is an example of this method in action, where $G$ is defined as the multiplicative group of units $\Z_p^\times $ for some large prime $p$ and $g$ is a group element of large order, possibly a generator of $\Z_p^\times $.
+
+The ECC is another example of the group method. Let us first consider the case of the elliptic curve in the $xy$-plane $\R\times \R$, defined as any curve of the form 
+\[y^2 =x^3+ax+b.\]
+We claim that the set
+\[\set{(x,y)\given y^2 =x^3+ax+b\text{ and }x,y\in \Q}\]
+could be made into a group. Roughly speaking, to define the group operation $P_1+P_2$ on two points $P_1=(x_1,y_1)$ and $P_2=(x_2,y_2)$, we draw the straight line through $P_1$ and $P_2$; this straight line will intersect the elliptic curve at one other point with coordinates
+\begin{equation}
+    P_3 =(x_3,y_3) =\parenth{\parenth{\frac{y_2-y_1}{x_2-x_1}}^2-x_1-x_2,-y_1+\parenth{\frac{y_2-y_1}{x_2-x_1}}(x_1-x_3)}.
+\end{equation}
+Thus, the new point is both on the elliptic curve and has rational coordinates, so it is a legitimate member of this group. There are some caveats with the above definition; for example, one must handle the case $P_1=P_2$, and since there is no point on the curve that could act as an identity element, one must add an artificial identity element $\mathcal{O}$ called ``the point at infinity". The name derives from projective geometry, a branch of mathematics intimately related to elliptic curves, but we will not explore this connection any further.
+
+In reality, ECC uses elliptic curves over $\Z_p\times \Z_p$ for some large prime $p$ instead of elliptic curves over $\R$ as discussed above.
+\begin{definition}[Modular elliptic curves]
+    Let $p$ be a prime, and let $a,b\in \Z_p$. Then we define the group
+    \[EC_{\parenth{p,a,b}}:=\set{(x,y)\in \Z_p\times\Z_p\given y^2 = x^3+ax+b}\cup \mathcal{O},\]
+    where $\mathcal{O}$ is an artificially added ``point at infinity" to serve as the group identity element, and the group operation is defined in analogy to the real number case.
+\end{definition}
+Note that it is essential that we work in $\Z_p$ for prime $p$; otherwise the inversion operation $1/(x_2-x_1)$ involved in the definition for $G$ may be ill-defined.
+
+The real number case is more intuitive because one can get a geometric intuition for the group operation by thinking about connecting two points with a straight line and finding the intersection with the curve. However, it turns out that working with elliptic curves over $\Z_p$ offers a number of advantages over normal real number curves:
+\begin{itemize}
+    \item Recall that a key requirement of our group is that it must be finite (or, at least, the order of the chosen generator $g$ should be finite). However, for real elliptic curves, almost every element on the curve has infinite order.
+    \item When computing over the real numbers, even if we deal only with rational points, the numerator and denominator involved in computing the group operation $g^r$ can get large really quickly, and it becomes computationally difficult to store such numbers. Thus, Alice and Bob may find it next to impossible to compute $g^a$ and $g^b$ for large $a$ and $b$.
+
+    To quantify this difficulty, let $q=m/n$ be a rational number in lowest terms. Define the Height function $h:\Q\to\Z$ by
+    \[h(q)=h\parenth{\frac{m}{n}}=\log\parenth{\max(|m|,|n|)}.\]
+    Define the height $h(P)$ for a point $P$ on an elliptic curve to be the height of its $x$-coordinate. The height could be understood as the number of bits necessary to store a rational number representation of a point on the elliptic curve. A classical theorem \cite{silverman_2015_rational} on elliptic curves tell us that there is a constat $\kappa$ (which depends on the curve parameters) such that for all $P$,
+    \[h(P+P)\geq 4h(P)-\kappa,\]
+    or more generally $|h(nP)-n^2h(P)|<C$ for some constants $n,C$ \cite{silverman_2006_an}. Thus, the number of bits needed to store a single curve point grows quadratically as we add $P$ to itself. To get a secure cryptosystem, we want the order of $P$ to be large, so we need to add $P$ to itself billions of times. If the space complexity grows quadratically, there is no way we will be able to store the curve points if we work over $\R$.
+
+    For a visual demonstration of this quadratic growth, see Figure \ref{fig:height}.
+\begin{figure}
+        \centering
+        \includegraphics[width=0.75\linewidth]{height function growth.png}
+        \caption{Quadratic growth of digits needed to store a curve point \cite{silverman_2006_an}}
+        \label{fig:height}
+    \end{figure}
+        \item The height function defined in the previous paragraph makes a curve over $\R$ cryptographically vulnerable. An attacker can simply read off the height of a public key point, and due to the theorem cited above, the height will give the attacker a very good estimate of the private key:
+    \[n\approx \sqrt{\frac{h(nP)}{h(P)}}.\]
+\end{itemize}
+
+To summarize, ECC is nothing but public key exchange with a group using a modular elliptic curve over $\Z_p$ for some large $p$ and element $g\in \Z_p\times \Z_p$ of large order. The beginning of Section \ref{sec:applications} below lays out the details of which specific parameter values are used for Bitcoin. For Bitcoin, one does not use ECC directly, since the central problem of cryptocurrencies is to sign public-key-verifiable transactions using private keys, and not to share secret keys between two parties in a communication process. The key algorithm for Bitcoin transaction authorization is the Elliptic Curve Digital Signature Algorithm (ECDSA). To complete the signature process, one uses the same setup as ECC, but chooses a large integer $d$ to be the private key and let the public key be $g^d$. The security of the private key relies on the classical hardness of the ECDLP problem (the hardness of determining $d$ given $g$ and $g^d$).
+
+For a more detailed exploration of ECDSA and ECC in general, we refer the reader to \cite{corbellini_ecc}.
+
+
+\section{Applications}
+\label{sec:applications}
+
+\subsection{Bitcoin transactions}
+Bitcoin defines an electronic coin as a chain of digital signatures \cite{bitcoin}. Coins are transferred when the previous owner signs a message that includes the most recent transaction in the coin's history and the public key of the next owner. Bitcoin uses the secp256k1 curve (``sec": Standards for Efficient Cryptography, ``p 256": prime field of length 256 bits, ``k1": first Koblitz curve of this type) \cite{secp256}. This curve contains points that satisfy $y^2=x^3+7$ which are in the finite field of integers modulo $p=2^{256}-2^{32}-977$. The standard generator point G has X coordinate \seqsplit{0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798} and Y coordinate \seqsplit{0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8}. Let's examine a typical Bitcoin transaction, this one uses the pay-to-public-key-hash (p2pkh) standard structure:
+\begin{verbatim}
+OP_DUP
+OP_HASH160
+4b3518229b0d3554fe7cd3796ade632aff3069d8
+OP_EQUALVERIFY
+OP_CHECKSIG
+\end{verbatim}
+Bitcoin uses a stack-based scripting language that defines a ``locking script" - the conditions under which the UTXO (unspent transaction output) can be spent. These scripts can accommodate complicated transactions like requiring signatures from multiple keys, but most transactions follow a standard (like the one above). In this example, for a transaction A to spend the coins locked with this script, A must provide a public key that hashes to \verb|4b3518229b0d3554fe7cd3796ade632aff3069d8| and the signature on A's transaction data must be generated using that public key's corresponding private key \cite{karpathybtc}. Bitcoin nodes will check both conditions and only include the transaction in an upcoming block if both are true.
+
+\subsection{Ethereum consensus}
+The Ethereum blockchain transitioned to a Proof-of-Stake consensus mechanism from Proof-of-Work. Their current consensus mechanism uses BLS signatures that enable signature aggregation for efficient transmission and verification. This allows the Ethereum network to scale to hundreds of thousands of consensus participants. What are BLS signatures? This signature scheme uses two subgroups of the BLS12-381 elliptic curve, which is explained in detail in \cite{bls}. The first subgroup are the public keys and the second subgroup are the signatures and message roots. A pairing operation can be defined on the two subgroups that has a bilinearity property. This property means that if we want to transmit one signature that represents the signatures of parties A, B, and C all signing the same message, we can add together the individual signatures via group addition and transmit the result. When verifying signatures, we can add together the three public keys A, B, and C also using modular group addition and check if this aggregate public key verifies the aggregate signature for the given message! See \cite{ethbook} for more details on this amazing protocol.
+
+\subsection{OpenSSH sessions}
+The popular remote login tool OpenSSH uses a hybrid encryption scheme that leverages both asymmetric and symmetric encryption to provide authenticity and confidentiality properties to its sessions. Using the following command, a key pair for the edwards25519 curve can be generated:
+\begin{verbatim}
+    ssh-keygen -t ed25519
+\end{verbatim}
+More details on this specific curve can be found in \cite{edwards}. Users copy their public key (\verb|.ssh/id_ed25519.pub|) to a remote server's \verb|~/.ssh/authorized_keys|. Then, when a connection is attempted, the server can request a signature from the user (using ECDSA) on some data the server generates and confirm that the user must be in possession of the private key corresponding to the public key stored on the server. The rest of the session can be protected with symmetric encryption, using ECDH to establish a shared secret.
+\section{Quantum threats and responses}
+The security of both ECC and ECDSA depend on the hardness of the ECDLP. However, quantum computers could potentially be used to solve the ECDLP efficiently. While classical computers process bits which could take on values of 0 and 1 (corresponding to low and high voltage), quantum computers work with quantum bits or \textit{qubits}. Abstractly, a qubit could be thought of as a vector 
+\[\begin{pmatrix}
+    a \\ b
+\end{pmatrix} \in \C^2\]
+satisfying the condition
+\[|a|^2+|b|^2=1.\]
+Qubits $\ket{v},\ket{w} \in \C^2$ with $\ket{v}= e^{i\phi}\ket{w}$ for some $\phi \in [0,2\pi)$ are identified, so that if one were to be totally a rigorous, one should say that a qubit is an equivalence class of unit norm vectors in $\C^2$. The definition of a qubit is already starting to illustrate the potential advantages of quantum computation: instead of using a single binary 0 or 1 to encode information, a qubit gives us the freedom to choose any point on the surface of a sphere, which can convey much more information.
+
+A second advantage of using qubits is that they can be \textit{entangled} with one another. The collective quantum state of $n$ particles lives in the vector space $(\C^2)^{\otimes n}$. To fully characterize such a state, one would have to write down a list of $2^n$ complex numbers; if the bits were classical, a length $n$ bit string would be enough. If one uses this huge list of numbers wisely, one could come up with polynomial time algorithms that may take exponential time classically \cite{nielsen_2010_quantum}. The discrete logarithm problem is one such example \cite{shor_1997_polynomialtime}.
+
+It is hard to get an intuition for quantum algorithms since humans are classical beings. But it turns out that the discrete log belongs to a general class of problems that could be solved efficiently on quantum computers called the Hidden Subgroup Problem (HSP). I will not be able to cover the full details of the quantum gates and calculations that perform this algorithm; instead, I will try to motivate why it works and explain the intuition for why the quantum algorithm for the HSP offers a speedup over classical computations. Finally, we will explain why the DLP is an instance of the HSP, and how we should interpret the inputs and outputs to the quantum algorithm
+\subsection{Hidden Subgroup Problem}
+We first state the hidden subgroup problem.
+
+\vspace{0.1cm}
+
+\fbox{%
+  \parbox{0.9\textwidth}{%
+    \textbf{Hidden subgroup problem.} Let $G$ be a group and let $H$ be an unknown normal subgroup of $G$. Given a function $f$ that is constant and distinct on the cosets of $H$, determine the generators of $H$.
+  }%
+}
+
+
+
+\vspace{0.1cm}
+We consider the case when the group $G$ is a finite abelian group. By a theorem from abstract algebra, we know that $G$ can be written as the Cartesian product of cyclic groups $\Z_{p^n}$ of prime power order:
+\[G = \Z_{p_1^{n_1}}\times \Z_{p_2^{n_2}}\times \cdots\times\Z_{p_i^{n_i}},\]
+where the $p$'s and $n$'s are not necessarily distinct. We could think of the elements of $G$ as forming a finite $i$-dimensional lattice. The $j^{\text{th}}$ dimension of this lattice will be $p_j^{n_j}$ lattice points long. Each lattice point is specified by the coordinates $\x=(x_1,x_2,\ldots,x_i)$ with $x_j\in \Z_{p_j^{n_j}}$, so without loss of generality each element of $G$ could be written as an $i$-tuple $\x$. The subgroup $H$ of $G$ could be thought of as a sub-lattice of the larger lattice. The subgroup property means that if you add any two sub-lattice points, you end up with another point in the sub-lattice, so that $H$, like $G$, is a clean, periodic lattice with good symmetry properties. Figure \ref{fig:lattice} shows an example.
+
+\begin{figure}
+    \centering
+    
+
+\tikzset{every picture/.style={line width=0.75pt}} %set default line width to 0.75pt        
+
+\begin{tikzpicture}[x=0.75pt,y=0.75pt,yscale=-1,xscale=1]
+%uncomment if require: \path (0,320); %set diagram left start at 0, and has height of 320
+
+%Shape: Circle [id:dp027794884226759575] 
+\draw  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,draw opacity=1 ][fill={rgb, 255:red, 208; green, 2; blue, 27 }  ,fill opacity=1 ] (193,193.5) .. controls (193,191.57) and (194.57,190) .. (196.5,190) .. controls (198.43,190) and (200,191.57) .. (200,193.5) .. controls (200,195.43) and (198.43,197) .. (196.5,197) .. controls (194.57,197) and (193,195.43) .. (193,193.5) -- cycle ;
+%Shape: Circle [id:dp011797145783828067] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (223,193.5) .. controls (223,191.57) and (224.57,190) .. (226.5,190) .. controls (228.43,190) and (230,191.57) .. (230,193.5) .. controls (230,195.43) and (228.43,197) .. (226.5,197) .. controls (224.57,197) and (223,195.43) .. (223,193.5) -- cycle ;
+%Shape: Circle [id:dp787283842245061] 
+\draw  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,draw opacity=1 ][fill={rgb, 255:red, 208; green, 2; blue, 27 }  ,fill opacity=1 ] (193,133.5) .. controls (193,131.57) and (194.57,130) .. (196.5,130) .. controls (198.43,130) and (200,131.57) .. (200,133.5) .. controls (200,135.43) and (198.43,137) .. (196.5,137) .. controls (194.57,137) and (193,135.43) .. (193,133.5) -- cycle ;
+%Shape: Circle [id:dp8755950897194127] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (253,193.5) .. controls (253,191.57) and (254.57,190) .. (256.5,190) .. controls (258.43,190) and (260,191.57) .. (260,193.5) .. controls (260,195.43) and (258.43,197) .. (256.5,197) .. controls (254.57,197) and (253,195.43) .. (253,193.5) -- cycle ;
+%Shape: Circle [id:dp4355101884498578] 
+\draw  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,draw opacity=1 ][fill={rgb, 255:red, 208; green, 2; blue, 27 }  ,fill opacity=1 ] (283,193.5) .. controls (283,191.57) and (284.57,190) .. (286.5,190) .. controls (288.43,190) and (290,191.57) .. (290,193.5) .. controls (290,195.43) and (288.43,197) .. (286.5,197) .. controls (284.57,197) and (283,195.43) .. (283,193.5) -- cycle ;
+%Shape: Circle [id:dp26662682052213704] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (313,193.5) .. controls (313,191.57) and (314.57,190) .. (316.5,190) .. controls (318.43,190) and (320,191.57) .. (320,193.5) .. controls (320,195.43) and (318.43,197) .. (316.5,197) .. controls (314.57,197) and (313,195.43) .. (313,193.5) -- cycle ;
+%Shape: Circle [id:dp07843987359151772] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (343,193.5) .. controls (343,191.57) and (344.57,190) .. (346.5,190) .. controls (348.43,190) and (350,191.57) .. (350,193.5) .. controls (350,195.43) and (348.43,197) .. (346.5,197) .. controls (344.57,197) and (343,195.43) .. (343,193.5) -- cycle ;
+%Shape: Circle [id:dp41156830566042435] 
+\draw  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,draw opacity=1 ][fill={rgb, 255:red, 208; green, 2; blue, 27 }  ,fill opacity=1 ] (373,193.5) .. controls (373,191.57) and (374.57,190) .. (376.5,190) .. controls (378.43,190) and (380,191.57) .. (380,193.5) .. controls (380,195.43) and (378.43,197) .. (376.5,197) .. controls (374.57,197) and (373,195.43) .. (373,193.5) -- cycle ;
+%Shape: Circle [id:dp659283126106875] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (403,193.5) .. controls (403,191.57) and (404.57,190) .. (406.5,190) .. controls (408.43,190) and (410,191.57) .. (410,193.5) .. controls (410,195.43) and (408.43,197) .. (406.5,197) .. controls (404.57,197) and (403,195.43) .. (403,193.5) -- cycle ;
+%Shape: Circle [id:dp4108152225123476] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (433,193.5) .. controls (433,191.57) and (434.57,190) .. (436.5,190) .. controls (438.43,190) and (440,191.57) .. (440,193.5) .. controls (440,195.43) and (438.43,197) .. (436.5,197) .. controls (434.57,197) and (433,195.43) .. (433,193.5) -- cycle ;
+%Shape: Circle [id:dp1058618335064323] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (193,163.5) .. controls (193,161.57) and (194.57,160) .. (196.5,160) .. controls (198.43,160) and (200,161.57) .. (200,163.5) .. controls (200,165.43) and (198.43,167) .. (196.5,167) .. controls (194.57,167) and (193,165.43) .. (193,163.5) -- cycle ;
+%Shape: Circle [id:dp6821523931285212] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (223,133.5) .. controls (223,131.57) and (224.57,130) .. (226.5,130) .. controls (228.43,130) and (230,131.57) .. (230,133.5) .. controls (230,135.43) and (228.43,137) .. (226.5,137) .. controls (224.57,137) and (223,135.43) .. (223,133.5) -- cycle ;
+%Shape: Circle [id:dp47596361659891573] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (253,133.5) .. controls (253,131.57) and (254.57,130) .. (256.5,130) .. controls (258.43,130) and (260,131.57) .. (260,133.5) .. controls (260,135.43) and (258.43,137) .. (256.5,137) .. controls (254.57,137) and (253,135.43) .. (253,133.5) -- cycle ;
+%Shape: Circle [id:dp8003154584328653] 
+\draw  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,draw opacity=1 ][fill={rgb, 255:red, 208; green, 2; blue, 27 }  ,fill opacity=1 ] (283,133.5) .. controls (283,131.57) and (284.57,130) .. (286.5,130) .. controls (288.43,130) and (290,131.57) .. (290,133.5) .. controls (290,135.43) and (288.43,137) .. (286.5,137) .. controls (284.57,137) and (283,135.43) .. (283,133.5) -- cycle ;
+%Shape: Circle [id:dp4985973567883567] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (313,133.5) .. controls (313,131.57) and (314.57,130) .. (316.5,130) .. controls (318.43,130) and (320,131.57) .. (320,133.5) .. controls (320,135.43) and (318.43,137) .. (316.5,137) .. controls (314.57,137) and (313,135.43) .. (313,133.5) -- cycle ;
+%Shape: Circle [id:dp031514841295953167] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (343,133.5) .. controls (343,131.57) and (344.57,130) .. (346.5,130) .. controls (348.43,130) and (350,131.57) .. (350,133.5) .. controls (350,135.43) and (348.43,137) .. (346.5,137) .. controls (344.57,137) and (343,135.43) .. (343,133.5) -- cycle ;
+%Shape: Circle [id:dp30066688014957677] 
+\draw  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,draw opacity=1 ][fill={rgb, 255:red, 208; green, 2; blue, 27 }  ,fill opacity=1 ] (373,133.5) .. controls (373,131.57) and (374.57,130) .. (376.5,130) .. controls (378.43,130) and (380,131.57) .. (380,133.5) .. controls (380,135.43) and (378.43,137) .. (376.5,137) .. controls (374.57,137) and (373,135.43) .. (373,133.5) -- cycle ;
+%Shape: Circle [id:dp3601186156281654] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (403,133.5) .. controls (403,131.57) and (404.57,130) .. (406.5,130) .. controls (408.43,130) and (410,131.57) .. (410,133.5) .. controls (410,135.43) and (408.43,137) .. (406.5,137) .. controls (404.57,137) and (403,135.43) .. (403,133.5) -- cycle ;
+%Shape: Circle [id:dp46085590105958785] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (433,133.5) .. controls (433,131.57) and (434.57,130) .. (436.5,130) .. controls (438.43,130) and (440,131.57) .. (440,133.5) .. controls (440,135.43) and (438.43,137) .. (436.5,137) .. controls (434.57,137) and (433,135.43) .. (433,133.5) -- cycle ;
+%Shape: Circle [id:dp34587025875901356] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (223,163.5) .. controls (223,161.57) and (224.57,160) .. (226.5,160) .. controls (228.43,160) and (230,161.57) .. (230,163.5) .. controls (230,165.43) and (228.43,167) .. (226.5,167) .. controls (224.57,167) and (223,165.43) .. (223,163.5) -- cycle ;
+%Shape: Circle [id:dp9782572049208353] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (253,163.5) .. controls (253,161.57) and (254.57,160) .. (256.5,160) .. controls (258.43,160) and (260,161.57) .. (260,163.5) .. controls (260,165.43) and (258.43,167) .. (256.5,167) .. controls (254.57,167) and (253,165.43) .. (253,163.5) -- cycle ;
+%Shape: Circle [id:dp1490552808951292] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (283,163.5) .. controls (283,161.57) and (284.57,160) .. (286.5,160) .. controls (288.43,160) and (290,161.57) .. (290,163.5) .. controls (290,165.43) and (288.43,167) .. (286.5,167) .. controls (284.57,167) and (283,165.43) .. (283,163.5) -- cycle ;
+%Shape: Circle [id:dp8248143387053429] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (313,163.5) .. controls (313,161.57) and (314.57,160) .. (316.5,160) .. controls (318.43,160) and (320,161.57) .. (320,163.5) .. controls (320,165.43) and (318.43,167) .. (316.5,167) .. controls (314.57,167) and (313,165.43) .. (313,163.5) -- cycle ;
+%Shape: Circle [id:dp3838715617238351] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (343,163.5) .. controls (343,161.57) and (344.57,160) .. (346.5,160) .. controls (348.43,160) and (350,161.57) .. (350,163.5) .. controls (350,165.43) and (348.43,167) .. (346.5,167) .. controls (344.57,167) and (343,165.43) .. (343,163.5) -- cycle ;
+%Shape: Circle [id:dp6996722168771811] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (373,163.5) .. controls (373,161.57) and (374.57,160) .. (376.5,160) .. controls (378.43,160) and (380,161.57) .. (380,163.5) .. controls (380,165.43) and (378.43,167) .. (376.5,167) .. controls (374.57,167) and (373,165.43) .. (373,163.5) -- cycle ;
+%Shape: Circle [id:dp02327789740460251] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (403,163.5) .. controls (403,161.57) and (404.57,160) .. (406.5,160) .. controls (408.43,160) and (410,161.57) .. (410,163.5) .. controls (410,165.43) and (408.43,167) .. (406.5,167) .. controls (404.57,167) and (403,165.43) .. (403,163.5) -- cycle ;
+%Shape: Circle [id:dp39649995009190164] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (433,163.5) .. controls (433,161.57) and (434.57,160) .. (436.5,160) .. controls (438.43,160) and (440,161.57) .. (440,163.5) .. controls (440,165.43) and (438.43,167) .. (436.5,167) .. controls (434.57,167) and (433,165.43) .. (433,163.5) -- cycle ;
+%Shape: Circle [id:dp6296100279160484] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (193,103.5) .. controls (193,101.57) and (194.57,100) .. (196.5,100) .. controls (198.43,100) and (200,101.57) .. (200,103.5) .. controls (200,105.43) and (198.43,107) .. (196.5,107) .. controls (194.57,107) and (193,105.43) .. (193,103.5) -- cycle ;
+%Shape: Circle [id:dp7109199423307263] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (223,103.5) .. controls (223,101.57) and (224.57,100) .. (226.5,100) .. controls (228.43,100) and (230,101.57) .. (230,103.5) .. controls (230,105.43) and (228.43,107) .. (226.5,107) .. controls (224.57,107) and (223,105.43) .. (223,103.5) -- cycle ;
+%Shape: Circle [id:dp30423013245011465] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (253,103.5) .. controls (253,101.57) and (254.57,100) .. (256.5,100) .. controls (258.43,100) and (260,101.57) .. (260,103.5) .. controls (260,105.43) and (258.43,107) .. (256.5,107) .. controls (254.57,107) and (253,105.43) .. (253,103.5) -- cycle ;
+%Shape: Circle [id:dp3793874013367834] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (283,103.5) .. controls (283,101.57) and (284.57,100) .. (286.5,100) .. controls (288.43,100) and (290,101.57) .. (290,103.5) .. controls (290,105.43) and (288.43,107) .. (286.5,107) .. controls (284.57,107) and (283,105.43) .. (283,103.5) -- cycle ;
+%Shape: Circle [id:dp9969393298701335] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (313,103.5) .. controls (313,101.57) and (314.57,100) .. (316.5,100) .. controls (318.43,100) and (320,101.57) .. (320,103.5) .. controls (320,105.43) and (318.43,107) .. (316.5,107) .. controls (314.57,107) and (313,105.43) .. (313,103.5) -- cycle ;
+%Shape: Circle [id:dp4220866250783185] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (343,103.5) .. controls (343,101.57) and (344.57,100) .. (346.5,100) .. controls (348.43,100) and (350,101.57) .. (350,103.5) .. controls (350,105.43) and (348.43,107) .. (346.5,107) .. controls (344.57,107) and (343,105.43) .. (343,103.5) -- cycle ;
+%Shape: Circle [id:dp6636652779829383] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (373,103.5) .. controls (373,101.57) and (374.57,100) .. (376.5,100) .. controls (378.43,100) and (380,101.57) .. (380,103.5) .. controls (380,105.43) and (378.43,107) .. (376.5,107) .. controls (374.57,107) and (373,105.43) .. (373,103.5) -- cycle ;
+%Shape: Circle [id:dp9766701657082518] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (403,103.5) .. controls (403,101.57) and (404.57,100) .. (406.5,100) .. controls (408.43,100) and (410,101.57) .. (410,103.5) .. controls (410,105.43) and (408.43,107) .. (406.5,107) .. controls (404.57,107) and (403,105.43) .. (403,103.5) -- cycle ;
+%Shape: Circle [id:dp4106662454758936] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (433,103.5) .. controls (433,101.57) and (434.57,100) .. (436.5,100) .. controls (438.43,100) and (440,101.57) .. (440,103.5) .. controls (440,105.43) and (438.43,107) .. (436.5,107) .. controls (434.57,107) and (433,105.43) .. (433,103.5) -- cycle ;
+%Shape: Circle [id:dp20321128378223818] 
+\draw  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,draw opacity=1 ][fill={rgb, 255:red, 74; green, 144; blue, 226 }  ,fill opacity=1 ] (166,259.5) .. controls (166,257.57) and (167.57,256) .. (169.5,256) .. controls (171.43,256) and (173,257.57) .. (173,259.5) .. controls (173,261.43) and (171.43,263) .. (169.5,263) .. controls (167.57,263) and (166,261.43) .. (166,259.5) -- cycle ;
+%Shape: Circle [id:dp992498747529816] 
+\draw  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,draw opacity=1 ][fill={rgb, 255:red, 208; green, 2; blue, 27 }  ,fill opacity=1 ] (166,293.5) .. controls (166,291.57) and (167.57,290) .. (169.5,290) .. controls (171.43,290) and (173,291.57) .. (173,293.5) .. controls (173,295.43) and (171.43,297) .. (169.5,297) .. controls (167.57,297) and (166,295.43) .. (166,293.5) -- cycle ;
+
+% Text Node
+\draw (301,212.4) node [anchor=north west][inner sep=0.75pt]    {$\mathbb{Z}_{9}$};
+% Text Node
+\draw (156,142.4) node [anchor=north west][inner sep=0.75pt]    {$\mathbb{Z}_{4}$};
+% Text Node
+\draw (173,250.4) node [anchor=north west][inner sep=0.75pt]  [color={rgb, 255:red, 74; green, 144; blue, 226 }  ,opacity=1 ]  {$=\mathbb{Z}_{9} \times \mathbb{Z}_{4}$};
+% Text Node
+\draw (173,284.4) node [anchor=north west][inner sep=0.75pt]  [color={rgb, 255:red, 208; green, 2; blue, 27 }  ,opacity=1 ]  {$=\text{Subgroup generated by }( 3,0) \ \text{and} \ ( 0,2)$};
+
+
+\end{tikzpicture}
+\caption{Group $G = \Z_9\times \Z_4$ on a lattice, and subgroup $H = \set{(0,0),(0,2),(3,0),(3,2),(6,0),(6,2)}$ as a sublattice.}
+\label{fig:lattice}
+\end{figure}
+
+\subsubsection{Motivation from Physics}
+Let us forget now for a moment that our lattice is an abstract mathematical group, and instead imagine that we have a physical crystal lattice like diamond ore NaCl. One way in which scientists probe the structure of those crystal lattices is by sending in X-rays through the crystal they wish to investigate. When the X-rays travel through the material, we can imagine them scattering off of each atom in the crystal. Now we measure the angular distribution of the scattered light at some point $O$ far away from the crystal sample. It turns out that the scattered light intensity at $O$ will be high only if the scattered light from each atom in the crystal interfere constructively. By observing the spatial distribution of the scattered light, we could reconstruct the geometry of the crystal sample. Perhaps the most famous example of this procedure is Rosalind Franklin and Raymond Gosling's X-ray diffraction image of DNA (Figure \ref{fig:dna}), which enabled Watson and Crick to determine its structure to be a double helix.
+
+\begin{figure}[h!]
+    \centering
+    \includegraphics[width=0.5\linewidth]{DNA.png}
+    \caption{DNA X-ray diffraction image, from Wikipedia.}
+    \label{fig:dna}
+\end{figure}
+
+We will not go through the mathematics of light scattering, but instead we will point out the essential ingredients in the derivation. Quantum mechanically, the effect of the crystal on incoming light could be summarized as a potential energy function $V(\x)$, where $\x$ is the spatial coordinate. $V(\x)$ inherits the periodicity of the crystal. This periodicity could be brought out more sharply if we consider the Fourier transform of $V(\x)$,
+\[\Tilde{V}(\k) = \int d^3\x \, V(\x) \, e^{-i\k\cdot\x}.\]
+
+Now, an incoming light beam could be specified by a wavevector $\k$, with its magnitude $k$ related to the wavelength $\lambda$ of the light by $k=2\pi/\lambda$, and its direction determined by the direction of propagation of the light beam. A single component of the scattered light beam could also be specified by another wavevector $\k'$. One could show that there is probability for a light ray to scatter from $\k$ to $\k'$ if and only if the Fourier transform of $V$ has a nonzero component at $\k'-\k$, i.e.
+\[\Tilde{V}(\k'-\k)\neq 0.\]
+Since $V$ has the same periodicity as the crystal lattice, the above conditions could be shown to be equivalent to the requirement that
+\[(\k'-\k)\cdot \x = 2\pi n \text{ for all crystal points $\x$ and for some} \ n\in \Z\]
+or, equivalently,
+\[e^{i\k\cdot \x}=1\text{ for all crystal points $\x$.}\]
+
+The quantum solution to the hidden subgroup problem is completely analogous to the use of X-ray diffraction to probe crystal structure. In the HSP, the crystal is the hidden subgroup we want to identify. We cannot directly send in electromagnetic waves to interact with this crystal, but we can encode the crystal into qubits and perform quantum operations on them. Suppose we have the Abelian group $\Z_8\times \Z_8$. We can write each element of this group as $(x,y)$ with $x,y\in \set{000,001,010,011,100,101,110,111}$, where we have switched to binary notation. Now consider the vector space of six qubits, $(\C^2)^{\otimes6}$. This vector has basis
+\[\ket{x,y},\quad x,y\in \set{000,001,010,011,100,101,110,111}.\]
+Thus, each basis vector in this 64-dimensional vector space could be understood as representing an element of the group $\Z_8\times \Z_8$. For example, $\ket{100110}$ is the group element $(4,6)$. Now consider the function $f$ introduced in the statement of the HSP, with the property that $f$ is constant and distinct on the cosets of $H$. Similarly, the potential function $V(\x)$ in the X-ray diffraction problem inherits the periodicity of the crystal lattice, so $V$ is constant and distinct on the cosets of $X$, where $X$ is the set of all points in the crystal. Thus, $f$ in the HSP corresponds roughly to the potential function $V$ in the diffraction problem. Recall that we could take the Fourier transform of $V$ to identify which $\k'-\k$ values are allowed. In the HSP case, we could also (roughly speaking) take a Quantum Fourier Transform of $f$ to identify the $\k$ that would ``scatter" from the lattice of the hidden subgroup $H$. By analyzing the $\k$ we get, we could reconstruct $H$, just as looking at the X-ray diffraction images produced by Franklin allowed Watson and Crick to reconstruct the structure of DNA.
+
+\subsubsection{Description of the HSP Quantum Algorithm}
+Now we describe the solution more rigorously. For a finite abelian group of the form $G=\Z_{N_1}\times\Z_{N_2}\times\cdots\Z_{N_i}$ where each $N_j$ is a prime power, the set of all possible functions from $G$ to $\C$ is a vector space. We could choose a set of basis vectors for this vector space, just as the set $\set{e^{i\k \cdot \x}}$ were a set of basis functions in the scattering case. From now on, to emphasize the structure of finite abelian groups, we write each element of $G$ as a vector $\x = (x_1,x_2,\ldots,x_i)$, where each $x_j\in \Z_{N_j}$. We define the \textit{characters} $\chi_\k:G\to \C$ by
+\[\chi_\k(\x)=\chi_\k(x_1,x_2,\ldots ,x_i)=\exp\parenth{2\pi i\sum_{j=1}^i \frac{k_jx_j}{N_j}} .\]
+The vector $\k$ plays the role of the scattering vector in the previous subsection. The functions $\set{\chi_\k}$ are called the \textit{characters} for the irreducible representations of the finite abelian group. For a discussion of representation theory, characters, and a proof that characters form a basis, see \cite{stein_2003_fourier}\cite{fulton_2004_representation}.
+
+We want to expand $f$ in terms of the basis set $\set{\chi_\k}$; looking at which vectors $\k$ survive in the expansion will give us information about $H$. To do this, we first need to turn $f$ into a function from $G$ to $\C$.\footnote{Note that in the definition of the HSP, $f$ can be a function from $G$ to \textit{any} set, which could be apples and oranges for all we know.} To do this, we take the following two steps:
+\begin{itemize}
+    \item We start out with $i$ quantum registers, each with $\log N_j$ qubits. Each register corresponds to the $j^{\text{th}}$ term in the Cartesian product decomposition of our finite abelian group. By means of quantum Hadamard gates, we prepare the registers in the superposition state
+    \[\frac{1}{\sqrt{|G|}} \sum_{\x\in G}\ket{\x},\]
+    where $\ket{\x}$ is the quantum state encoding the group element $\x$.
+    \item Next, we construct a quantum ``oracle" device to compute the function
+\[\ket{\x}\ket{0}\to \ket{\x}\ket{f(\x)},\]
+where $g$ is an arbitrary group element and $f$ is the function in the definition of the HSP, and the second quantum register starts out in the 0 basis state and is used to store the result of evaluating $f$. Applying this function to the state prepared in the previous part, we get
+\[\frac{1}{\sqrt{|G|}} \sum_{\x\in G} \ket{\x}\ket{f(\x)}.\]
+\item We measure the second register. Since $f$ is constant and distinct on cosets of $H$, after we get a definitive measurement value of the second register $\ket{f(\x)}$, we know that the state of the first register must be an equal superposition of elements of some coset of $H$. Thus our state becomes
+\begin{equation}\label{eq:superposition}
+    \frac{1}{\sqrt{|H|}} \sum_{j=1}^{|H|}\ket{\mathbf{h}_j+\x_0},
+\end{equation}
+where $\mathbf{h}_j$ label the elements of $H$ and $\x_0$ defines the coset $\x_0+H$ corresponding to the $f(\x)$ value we measured.
+\end{itemize}
+The state in Eq. \eqref{eq:superposition} could be interpreted as an indicator function
+\[\mathbb{I}_{\x_0+H}(\x)=\begin{cases}
+    1/\sqrt{|H|}\quad  &\text{if $\x\in \x_0+H$},\\
+    0 \quad & \text{otherwise}.
+\end{cases}\]
+Note that although this function is derived from $f$, its structure is completely determined by the coset structure of $H$. This is the counterpart to the potential function $V(\x)$ in the scattering problem. Also note that this is a function from $G$ to $\C$, so we can expand it in the basis $\chi_\k$.
+
+To implement the expansion in a quantum circuit, we apply the Quantum Fourier Transform to the state in Eq. \eqref{eq:superposition}. This is equivalent to taking the Fourier Transform of the function $\mathbb{I}_{g_0+H}(g)$. To see the result, we expand $\mathbb{I}_{\x_0+H}(\x)$ in terms of the $\chi_\k$:
+\begin{equation}\label{eq:indicator}
+    \mathbb{I}_{\x_0+H}(\x)=\sum_{\k}a_\k\,\chi_\k(\x).
+\end{equation}
+To solve for $a_\k$, we use the orthogonality relation
+\[\frac{1}{|G|}\sum_{\x\in G}\chi^*_{\k'}(\x)\chi_\k(\x)=\delta_{\k,\k'},\]
+where $\delta_{\k,\k'}$ is the Kronecker delta. Multiplying both sides of Eq. \eqref{eq:indicator} by $\chi^*_{\k'}(\x)$ and summing over all $\x\in G$, we get
+\[a_{\k'}=\frac{1}{|G|\sqrt{|H|}}
+\sum_{\x\in\x_0+H}\chi^*_{\k'}(\x) = \frac{\chi^*_{\k'}(\x_0)}{|G|\sqrt{|H|}}
+\sum_{\x\in H}\chi^*_{\k'}(\x).\]
+It can be shown that the sum on the right hand side is nonzero if and only if $\chi_{\k'}(\x)=1$ for all $\x \in H$; otherwise, the phases of each $\chi_{\k'}(\x)$ will cancel to give zero. Suppose for the sake of simplicity that $H$ is generated by a single element $\mathbf{h}=(h_1,h_2,\ldots,h_i)$. Then the quantum circuit will output only values of $\k$ whose coefficients are nonzero in the expansion \ref{eq:indicator}. Such $\k$ satisfy the equation
+\[\exp\parenth{2\pi i\sum_{j=1}^i\frac{k_jh_j}{N_j}}=1.\]
+If all the $N_j$ are equal (as for the discrete log problem we discuss in the next subsection), this reduces to
+\[\sum_{j=1}^ik_jh_j =0\ \mod{N}.\]
+
+
+
+
+Why does this approach lead to a speedup over classical algorithms for the HSP? The essential reason is that the Quantum Fourier Transform could be performed in $O(n^2)$ time (where $n$ is the dimension of our quantum mechanical vector space), while the best \textit{classical} algorithm for computing the discrete Fourier transform, the Fast Fourier Transform method, takes $O(n2^n)$ time.\footnote{Note that one might be more familiar with the statement that FFT takes $O(N\log N)$ time, where $N$ is the number of data points. But here we are taking the dimension $n:=\log N$ as the variable with which the complexity is to be evaluated, since quantum mechanically it is easier to think about the dimension.} This speedup is attributable to the unique features of quantum information, superposition and entanglement, that are mentioned at the beginning of this section.
+
+The quantum algorithm for solving the DLP (which is an instance of the HSP, as shown in the next subsection) runs in
+\[O\parenth{(\log N)^2(\log\log N)(\log \log \log N)}=O(n^2\log n\log\log n)\]
+steps \cite{shor_1997_polynomialtime}, while the best known classical algoriths for the DLP run in 
+\[O(\sqrt{N}\log N) = O(ne^{n/2})\]
+time \cite{tinani_2022_a}.
+\subsection{DLP and ECDLP as an instance of HSP}
+Now we could try to convert the DLP into an instance of the HSP. Given some cyclic group $G$ generated by $g$ and a group element $y\in G$, the goal is to find $x\in\Z$ such that
+\[y = g^r.\]
+Let $g$ have order $N$, so that $|G|=N$. Consider the function $f:\Z_N\times \Z_N\to G$ defined by\footnote{When working with a group in additive notation, it is customary and convenient to write $rq :=q+q+\cdots q$ ($r$ times).}
+\[f(p,q) = g^py^{-q} =g^{p-rq}.\]
+This is a group homomorphism, so its kernel is a subgroup of $\Z_N\times \Z_N$:
+\[\ker f = \set{(rq,q)\given q\in \Z}.\]
+We consider $\ker f$ to be the hidden subgroup of the group $G$ this problem. Evidently $f$ is constant and distinct on the cosets of $\ker f$ (by the First Isomorphism Theorem for groups). Evidently $\ker f$ is generated by $\mathbf{h}:=(r,1)$, so if we find this generator we find $r$.
+
+By the discussion in the previous section, we know that the output of the quantum circuit will be a 2-component vector $\k = (k_1,k_2)$ such that
+\begin{equation}\label{eq:keq}
+    \k\cdot \mathbf{h} = k_1k_2+h_1h_2 =rk_1+k_2=0\ \mod N,
+\end{equation}
+so $r = -k_2k_1^{-1}$.
+
+Now, let us take $g$ to be some point on a modular elliptic curve and $G$ to be the group generated by $g$. Let $y$ be the public key of some Bitcoin user and $r$ be their private key. These definitions turn the above problem into an ECDLP problem, and if we could crack it, then we could steal Bitcoins.
+\subsection{Complications in the Implementation}
+When we actually tried to implement quantum mechanical solution to the HSP on a quantum circuit, we encountered a number of difficulties.
+\begin{itemize}
+    \item The actual quantum implementation of the ECDLP solution needs an oracle to compute the function $f$ defined above. $f$ would need to carry out modular elliptic curve point addition as a subroutine. Elliptic curve algebra is complicated enough with five different cases to consider, and carrying out point addition using quantum circuits would be a nightmare. Thus, instead of implementing an honest oracle, we cheat, and directly use the formula $f(p,q) = g^{p-xq}$. This presupposes that we know $x$ already before implementing the algorithm, which is of course completely unrealistic since the whole purpose of the algorithm is to find $x$! Nevertheless, the purpose of building and running this quantum algorithm is not to accomplish anything useful, but just to illustrate the steps one has to go through to run the algorithm. Things simplify further when we realize that since we are cheating already, we might as well cheat even further and forget about the group on the modular elliptic curve, and just define $f:\Z_N\times \Z_N \to \Z_N$, with
+    \[f(p,q) = p-xq\ \text{ mod} \ N.\]
+    Thus, instead of constructing an oracle to compute the horrid elliptic curve point addition formula, we just need an oracle that computes $p-xq$ in modular arithmetic. This is trivial on a classical computer, but turns out to be rather tricky on a quantum computer.
+    \item In real world ECC, we usually choose the generating element $g$ such that $|G|$, the order of the group generated by $g$, is a prime. If this were not the case, then certain shortcuts are possible that would make solving the ECDLP much easier, and security would be compromised. However, quantum mechanical vector spaces have dimension $2^n$, where $n$ is the number of qubits. If we try to encode a group with order not equal to $2^n$ into a quantum circuit, many complications arise, and the difficulty of the circuit will surpass our current implementation abilities. Thus, we make the compromise of selecting a generating element of order 8. This is done through trial and error by trying multiple combinations of $p,a,b$ and the base point until we find an element whose order is a binary power. The final curve and generator we selected were
+    \[\boxed{x^3+10x+1\text{ over $\Z_{19}$, generating element $g=(0,2)$ of order 8}.}\]
+
+The public key we selected is the point $(12,16)\in \langle g\rangle$. Since $(12,16) = 5\cdot (0,2)$ in elliptic curve arithmetic, we have the private key $5$. Summarizing,
+\[\boxed{\text{The public key is $y=(12,16)$; the private key is $r=5$.}}\]
+Our quantum algorithm will return $\k=(k_1,k_2)$ satisfying Eq. \eqref{eq:keq} with $r=5$ and $N=8$:
+\[\boxed{\text{Tthe quantum circuit should return $\ket{k_1,k_2}$ with $5k_1+k_2=0\mod 8$}.}\]
+Doing some quick arithmetic and converting to binary, we get the following possible values for $\k$:
+\begin{align*}
+&    \k = (k_1,k_2)\in \\
+    &\set{(000,000),(011,001),(111,101),(101,111),(001,011),(100,100),(010,110),(110,010).}
+\end{align*}
+\end{itemize}
+
+\subsection{Running the Quantum Algorithm}
+After we overcame (or sidestepped) the difficulties enumerated in the previous subsection, we came up with code that creates a quantum circuit that solves the DLP. The code uses \texttt{qiskit} \cite{ibmquantum_qiskit}, a quantum information library maintained by IBM. We ran this circuit in two ways. First, we simulated its action on an ideal quantum computer through the qiskit Aer library. Then, we ran the algorithm on a real quantum computer at IBM and measured the outcome.
+
+As mentioned in the previous subsection, we chose the public key $(12,16)$ for which the correct private key is 5. Upon simulating the circuit for 1000 trials, we discovered that they perfectly match the outcomes predicted at the end of the previous subsection, confirming that our circuit is correct.
+
+To run the circuit on a real quantum computer, a number of intermediate steps are necessary.
+\begin{itemize}
+    \item First, we created an account on IBM quantum and used the credentials to establish a connection between our computer and an IBM computer that controls the quantum processor.
+    \item Then, we queried the IBM computer for the available quantum processors, and ultimately selected ``\texttt{ibm\_kingston}".
+    \item Each quantum processor has a different instruction set architecture (ISA), different connectivity, and different gate qualities. In the context of quantum computers, an ISA is a set of single and two-qubit gates the processor can perform. Many of the gates used in our platonic circuit do not correspond to real quantum gates that could be executed by the quantum processor we are working with; thus, we need to translate between our circuit and the real gates executed by the processor. This is analogous to a C compiler's job of turning C code into assembly for some ISA. Moreover, in our quantum circuit, we defined a certain number of qubits grouped into quantum registers. We need to map those qubits and registers onto real physical qubits on the processor. This is analogous to how the C linker and loader resolve the addresses in C programs. \textit{qiskit} provides a unified procedure called the ``pass manager" that combines all those required functionalities and turns a user's circuit into a circuit that could be executed on the device.
+    \item Finally, there are qiskit methods that help us run the circuit multiple times, record each outcome, and return the resulting statistics. For our circuit we use the \texttt{Sample} class, which simply records the values of the measured registers on each run.
+\end{itemize}
+
+Upon running the algorithm on the real quantum computer (an IBM Heron r2 quantum processor, ``\texttt{ibm\_kingston}"), we discovered that the eight most frequent outcomes correspond to the correct outputs, but the total number of erroneous outputs exceed the number of correct runs. This shows that the circuit itself is correct, but noise and errors during computation often makes the computation go wrong. Figure \ref{fig:qcresults} is a histogram of the results. The first eight bins (the tallest ones) correspond to the correct outputs, while the rest are errors.
+
+\begin{figure}[h!]
+    \centering
+    \includegraphics[width=1\linewidth]{qc_results.png}
+    \caption{Results after running algorithm on a real quantum processor.}
+    \label{fig:qcresults}
+\end{figure}
+
+This demonstrates just how vulnerable quantum computers are. While classical circuits store bits robustly as discrete 1s and 0s, each qubit has continuous degrees of freedom, which means that errors are much more likely to happen. To deal with this, physicists have come up with multiple schemes of ``quantum error correcting codes" and architectures for ``fault tolerant quantum computation". The version of the algorithm we ran did not contain any blocks dedicated to error correction, so it is not surprising that the results are really noisy, although the correct results are still statistically distinguishable from the noise.
+
+
+\subsection{Reflections on Quantum}
+Our experience working with a real quantum computer has let us experience how hard it is to reason about and program a quantum computer. Even a simple problem like computing $a-xb$ on a quantum computer took us two hours to figure out, and we have made many unrealistic simplifications to allow novices like ourselves to demonstrate the quantum algorithm. Moreover, we have seen first-hand how formidable quantum errors can be: the total number of incorrect outputs is larger than the total number of correct outputs.
+
+There are many barriers to constructing a quantum computer that could truly threaten modern cryptography methods, and it is unclear whether such a computer could ever become more than a mere mathematical curiosity. But even if such difficulties were overcome, and we have built a powerful quantum computer that could crack the ECDLP, there are cryptography methods that are resilient to quantum attacks. The NSA lists two such methods: post-quantum (classical) cryptography algorithms and quantum key distribution/cryptography \cite{nationalsecurityagency_postquantum}. The second method uses quantum methods to achieve key distribution, but the NSA recommends against it since it is practically challenging and very vulnerable to denial of service attacks. Instead, the NSA has approved a list of classical cryptography methods that are resitant to both classical and quantum attacks \cite{nationalsecurityagency_2025_announcing}. Among them are the familiar faces of 256-bit AES and SHA-384/512. There are no known quantum algorithms that can efficiently crack hash functions like SHA. But the quantum-resistant CNSA 2.0 standard has abandoned quantum-vulnerable algorithms like elliptic curve key exchange, ECDSA, Diffie-Hellman, and RSA. Is there a way of salvaging elliptic curves and making them quantum resistant?
+
+Researchers are currently thinking about ``quantum-resistant public-key cryptosystems based on the conjectured difficulty of finding isogenies between supersingular elliptic curves" \cite{defeo_2014_towards}. In English, this means that instead of thinking about point addition on a single curve, we think about certain kinds of mappings \textit{between different elliptic curves}. We shall not comment further on this topic, but we think it is clear that quantum attacks on cryptographic systems requires the clean mathematical structure of abelian groups, and if we employ more complex mathematical problems (such as isogenies) or strong, unstructured hash functions (like SHA) as the basis of cryptography, quantum computers could become powerless. Thus, it is highly likely that even if powerful, fault-tolerant quantum computers could be built, their main applications would be in scientific research instead of computer security.
+
+\section{Stealing Satoshi's bitcoins}
+We demonstrate how a cryptographically relevant quantum computer \seqsplit{(CRQC)} could steal Satoshi's bitcoins \cite{babbush2026securingellipticcurvecryptocurrencies, neha}.
+
+We demonstrate this in two parts. First, as described in Section 4, we demonstrated how we could use quantum computers to crack the ECDLP, thereby calculating a user's private key from the public key. Since (obviously) it is classically hard to simulate a quantum computer, and (even more obviously) we don't have an operational quantum computer with the 10,000 fully controllable and error-corrected qubits necessary to carry out the attack, we only did a proof-of-principle demonstration. As documented in Section 4, we chose a modular elliptic curve over a small prime $p=19$ and picked a generating element of small order $|g|=8$. We used \texttt{qiskit} to construct the quantum circuit and ran the circuit on both a simulator and a real IBM superconducting quantum computer. 
+
+As a second step, we demonstrate how, given that our quantum computer had already handed us the private key, we could use that private key to forge a transaction and steal the Bitcoins. The code for the second step contains two functions, both of which take as input a private key, information about the UTXO to spend, and where to send the funds. This code uses Andrej Karpathy's library that builds Bitcoin cryptographic primitives from scratch \cite{karpathybtc}. One function returns the raw hex-encoded transaction bytes to spend the input transaction to a pay-to-public-key-hash (P2PKH) locking script. The other function does the same but instead of using a current transaction standard, allows the user to provide a list of Bitcoin script opcodes that define the coin's new locking script. This function is created with the hope that eventually post-quantum cryptography will be implemented in Bitcoin through new script opcodes. One nuance in cryptocurrency quantum vulnerabilities is the following distinction between fast-clock and slow-clock quantum computer implementations from \cite{babbush2026securingellipticcurvecryptocurrencies}. Fast-clock CRQCs would enable on-spend attacks where private keys could be derived and new transactions forged before the targeted transaction is included in a block (~10 minutes in Bitcoin). All Bitcoin transaction types, and almost all current cryptocurrency transactions are vulnerable to fast-clock CRQCs because public keys must be exposed so signatures can be verified. Slow-clock CRQCs are perhaps easier to implement, so are thought to arrive before their fast-clock counterparts. With slow-clock CRQCs, private keys can still be derived from public keys, but this process takes much longer than the average block time of target blockchains. Slow-clock CRQCs are capable of at-rest attacks on exposed public keys but cannot solve the ECDLP in time for on-spend attacks. Early Bitcoin transactions, inluding Satoshi's, use the P2PK (pay-to-public-key) transaction standard where the public key is directly exposed in locking script. This makes them vulnerable to at-rest attacks. However, other transaction types protect public keys until transaction broadcast time to avoid exploitation by at-rest attacks. P2PKH (pay-to-public-key-hash) locking scripts are one example as they protect their public key behind a hash.
+
+\section{Conclusion}
+The broader implications of quantum vulnerabilities in widely-used cryptographic schemes has yet to be fully realized, but is already causing a migration to post-quantum cryptography (PQC). A major effort is underway to secure systems, including communications and cryptocurrencies, where the properties of confidentiality and authenticity are of critical importance \cite{nationalsecurityagency_2025_announcing, nationalsecurityagency_postquantum, babbush2026securingellipticcurvecryptocurrencies}. The standardization and integration of PQC into major infrastructure systems like Google shows significant progress towards securing a post-quantum world.
+
+This paper represents an exploratory introduction to the topic of elliptic curve cryptography's implementations, applications, and quantum vulnerabilities and serves as a launching point for further research.
+
+\printbibliography %Prints bibliography
+\end{document}
+
